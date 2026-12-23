@@ -7,6 +7,14 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model User {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  password  String
+  items     Item[]
+  createdAt DateTime @default(now())
+}
+
 model Category {
   id    Int    @id @default(autoincrement())
   name  String @unique
@@ -14,13 +22,17 @@ model Category {
 }
 
 model Item {
-  id           Int      @id @default(autoincrement())
+  id           Int       @id @default(autoincrement())
   judul        String
   mulai        String
   target       String
   rangeHari    Int
-  sudahSelesai Boolean  @default(false)
-  pesanStatus  String   @default("")
+  sudahSelesai Boolean   @default(false)
+  pesanStatus  String    @default("")
+  imageUrl     String?
   categoryId   Int
-  category     Category @relation(fields: [categoryId], references: [id])
+  category     Category  @relation(fields: [categoryId], references: [id])
+  userId       Int
+  user         User      @relation(fields: [userId], references: [id])
+  createdAt    DateTime  @default(now())
 }

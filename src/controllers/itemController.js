@@ -1,81 +1,158 @@
+const fs = require('fs');
+const path = require('path');
 const prisma = require('../utils/prismaClient');
 
-async function getAllItems(req, res, next) {
+const deleteFileIfExists = (filePath) => {
+  if (!filePath) return;
+  const fullPath = path.resolve(filePath);
+  if (fs.existsSync(fullPath)) {
+    fs.unlinkSync(fullPath);
+  }
+};
+
+const getAllItems = async (req, res, next) => {
   try {
     const items = await prisma.item.findMany({
-      include: { category: true },
+      include: {
+        category: true,
+        user: { select: { id: true, email: true } },
+      },
+      orderBy: { id: 'asc' },
     });
-    res.json({ success: true, data: items });
-  } catch (err) {
-    next(err);
+    res.status(200).json({ success: true, data: items });
+  } catch (error) {
+    next(error);
   }
-}
+};
 
-async function getItemById(req, res, next) {
+const getItemById = async (req, res, next) => {
   try {
     const id = Number(req.params.id);
-    const buku = await prisma.item.findUnique({
+    const item = await prisma.item.findUnique({
       where: { id },
-      include: { category: true },
+      include: {
+        category: true,
+        user: { select: { id: true, email: true } },
+      },
     });
 
-    if (!buku) {
-      return res.status(404).json({ success: false, message: 'Buku tidak ditemukan' });
+    if (!item) {
+      return res.status(404).json({ success: false, message: 'Item tidak ditemukan.' });
     }
-    res.json({ success: true, data: buku });
-  } catch (err) {
-    next(err);
-  }
-}
 
-async function createItem(req, res, next) {
+    res.status(200).json({ success: true, data: item });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const createItem = async (req, res, next) => {
+  const uploadedPath = req.file ? req.file.path.replace(/\\/g, '/') : null;
   try {
-    const { judul, mulai, target, rangeHari, categoryId } = req.body;
-    const bukuBaru = await prisma.item.create({
+    const { judul, mulai, target, rangeHari, categoryId, pesanStatus } = req.body;
+
+    const newItem = await prisma.item.create({
       data: {
         judul,
         mulai,
         target,
         rangeHari: Number(rangeHari),
-        sudahSelesai: false,
-        pesanStatus: '',
+        pesanStatus: pesanStatus || '',
+        imageUrl: uploadedPath,
         categoryId: Number(categoryId),
+        userId: req.user.userId,
       },
+      include: { category: true },
     });
-    res.status(201).json({ success: true, data: bukuBaru });
-  } catch (err) {
-    next(err);
-  }
-}
 
-async function updateItem(req, res, next) {
+    res.status(201).json({ success: true, data: newItem });
+  } catch (error) {
+    // Cleanup file baru jika query DB gagal
+    deleteFileIfExists(uploadedPath);
+    next(error);
+  }
+};
+
+const updateItem = async (req, res, next) => {
+  const uploadedPath = req.file ? req.file.path.replace(/\\/g, '/') : null;
   try {
     const id = Number(req.params.id);
-    const dataUpdate = { ...req.body };
-    if (dataUpdate.rangeHari !== undefined) dataUpdate.rangeHari = Number(dataUpdate.rangeHari);
-    if (dataUpdate.categoryId !== undefined) dataUpdate.categoryId = Number(dataUpdate.categoryId);
+    const existingItem = await prisma.item.findUnique({ where: { id } });
 
-    const buku = await prisma.item.update({
+    if (!existingItem) {
+      deleteFileIfExists(uploadedPath);
+      return res.status(404).json({ success: false, message: 'Item tidak ditemukan.' });
+    }
+
+    // Validasi Ownership
+    if (existingItem.userId !== req.user.userId) {
+      deleteFileIfExists(uploadedPath);
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Anda tidak memiliki izin untuk mengubah item ini.',
+      });
+    }
+
+    const { judul, mulai, target, rangeHari, sudahSelesai, pesanStatus, categoryId } = req.body;
+
+    const updatedData = {
+      ...(judul !== undefined && { judul }),
+      ...(mulai !== undefined && { mulai }),
+      ...(target !== undefined && { target }),
+      ...(rangeHari !== undefined && { rangeHari: Number(rangeHari) }),
+      ...(sudahSelesai !== undefined && {
+        sudahSelesai: sudahSelesai === true || sudahSelesai === 'true',
+      }),
+      ...(pesanStatus !== undefined && { pesanStatus }),
+      ...(categoryId !== undefined && { categoryId: Number(categoryId) }),
+      ...(uploadedPath && { imageUrl: uploadedPath }),
+    };
+
+    const updatedItem = await prisma.item.update({
       where: { id },
-      data: dataUpdate,
+      data: updatedData,
+      include: { category: true },
     });
-    res.json({ success: true, data: buku });
-  } catch (err) {
-    next(err);
-  }
-}
 
-async function deleteItem(req, res, next) {
+    // Hapus file gambar lama jika ada gambar baru
+    if (uploadedPath && existingItem.imageUrl) {
+      deleteFileIfExists(existingItem.imageUrl);
+    }
+
+    res.status(200).json({ success: true, data: updatedItem });
+  } catch (error) {
+    deleteFileIfExists(uploadedPath);
+    next(error);
+  }
+};
+
+const deleteItem = async (req, res, next) => {
   try {
     const id = Number(req.params.id);
-    await prisma.item.delete({
-      where: { id },
-    });
-    res.json({ success: true, message: 'Buku berhasil dihapus' });
-  } catch (err) {
-    next(err);
+    const existingItem = await prisma.item.findUnique({ where: { id } });
+
+    if (!existingItem) {
+      return res.status(404).json({ success: false, message: 'Item tidak ditemukan.' });
+    }
+
+    // Validasi Ownership
+    if (existingItem.userId !== req.user.userId) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Anda tidak memiliki izin untuk menghapus item ini.',
+      });
+    }
+
+    await prisma.item.delete({ where: { id } });
+
+    // Hapus file gambar jika item memiliki gambar
+    deleteFileIfExists(existingItem.imageUrl);
+
+    res.status(200).json({ success: true, message: 'Item berhasil dihapus.' });
+  } catch (error) {
+    next(error);
   }
-}
+};
 
 module.exports = {
   getAllItems,

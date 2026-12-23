@@ -1,18 +1,23 @@
+require('dotenv').config();
 const express = require('express');
-const cors = require('cors');
-const routes = require('./src/routes');
+const path = require('path');
+
+const authRoutes = require('./src/routes/authRoutes');
+const itemRoutes = require('./src/routes/itemRoutes');
 const errorHandler = require('./src/middlewares/errorHandler');
 
 const app = express();
 
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
-app.use(cors()); 
-app.use(express.json()); 
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
-app.use('/api', routes);
+app.use('/api/auth', authRoutes);
+app.use('/api/items', itemRoutes);
 
-app.use((req, res) => {
-  res.status(404).json({ success: false, message: 'Endpoint tidak ditemukan' });
+app.get('/', (req, res) => {
+  res.json({ message: 'API Mini Project 3 berjalan dengan baik.' });
 });
 
 app.use(errorHandler);
